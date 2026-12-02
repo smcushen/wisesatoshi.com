@@ -1,8 +1,8 @@
 {
-  "mstrClosePrice": 85.39,
-  "btcPriceAtClose": 60271,
-  "netValuePerShareAtClose": 85.08627100055355,
-  "mnav": 1.0035696593101897,
-  "marketDate": "2026-12-01",
-  "capturedAt": "2026-12-01T21:16:06.399Z"
+  "mstrClosePrice": 84.01,
+  "btcPriceAtClose": 59610,
+  "netValuePerShareAtClose": 83.78838234615742,
+  "mnav": 1.0026449687610273,
+  "marketDate": "2026-12-02",
+  "capturedAt": "2026-12-02T21:00:06.063Z"
 }
