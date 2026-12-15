@@ -1,5 +1,5 @@
 {
-  "lastUpdated": "2026-12-11",
+  "lastUpdated": "2026-12-15",
   "activityFilter": "Strikes with call open interest <= 25 excluded (already-listed strikes kept while still trading)",
   "cutoffMonths": 7,
   "joinRule": "New expirations added once 210+ days out; each stays until it expires",
@@ -133,6 +133,7 @@
         135,
         140,
         150,
+        155,
         160,
         175,
         180,
@@ -350,6 +351,7 @@
         40,
         45,
         50,
+        55,
         60,
         65,
         70,
@@ -571,6 +573,7 @@
       "date": "2029-01-19",
       "strikes": [
         5,
+        20,
         30,
         35,
         40,
