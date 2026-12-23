@@ -3400,7 +3400,7 @@ function todaysSnapshotAlreadyCurrent() {
 async function triggerMnavCloseBackfill() {
   if (!isWithinCloseCatchupWindow() || todaysSnapshotAlreadyCurrent()) return;
   try {
-    const resp = await fetch('https://wisesatoshi.netlify.app/.netlify/functions/capture-mnav-close-check');
+    const resp = await fetch('https://wisesatoshi-api.shawncushen.workers.dev/capture-mnav-close-check');
     const result = await resp.json();
     if (result && result.captured) {
       await fetchMnavCloseSnapshot();
@@ -3465,7 +3465,7 @@ function setMnavStatus(success, stamp, liveDisplayMnav, staleMinutes) {
 async function fetchMstrPriceData(preferLive = false) {
   if (preferLive) {
     try {
-      const resp = await fetch('https://wisesatoshi.netlify.app/.netlify/functions/mstr-price');
+      const resp = await fetch('https://wisesatoshi-api.shawncushen.workers.dev/mstr-price');
       if (!resp.ok) throw new Error('bad response');
       const data = await resp.json();
       if (!data.price) throw new Error('no price');
@@ -3499,7 +3499,7 @@ async function fetchMstrPriceData(preferLive = false) {
     console.warn('Static MSTR price snapshot unavailable, falling back to live function:', err);
   }
 
-  const resp = await fetch('https://wisesatoshi.netlify.app/.netlify/functions/mstr-price');
+  const resp = await fetch('https://wisesatoshi-api.shawncushen.workers.dev/mstr-price');
   if (!resp.ok) throw new Error('bad response');
   const data = await resp.json();
   if (!data.price) throw new Error('no price');
@@ -3622,7 +3622,7 @@ async function fetchTreasuryRateData() {
     console.warn('Static treasury-rate snapshot unavailable, falling back to live function:', err);
   }
 
-  const resp = await fetch('https://wisesatoshi.netlify.app/.netlify/functions/treasury-rate');
+  const resp = await fetch('https://wisesatoshi-api.shawncushen.workers.dev/treasury-rate');
   if (!resp.ok) throw new Error('bad response');
   const data = await resp.json();
   if (!data.rate || isNaN(data.rate)) throw new Error('no rate');
