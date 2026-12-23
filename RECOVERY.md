@@ -1,6 +1,6 @@
 # wisesatoshi.com / MSTR MODLer — Recovery Runbook
 
-*Last updated: September 28, 2026. Anything marked **[FILL IN]** or **[CONFIRM]** still needs your input.*
+*Last updated: December 22, 2026 (moved hosting from Netlify to Cloudflare). Anything marked **[FILL IN]** or **[CONFIRM]** still needs your input.*
 
 This document describes every piece of the system, how the pieces connect, and the order to rebuild them in. It deliberately contains **no secret values**. Secrets live only in your password manager (see "Secrets inventory"). This repo is **public**, so keep it that way.
 
@@ -9,12 +9,14 @@ This document describes every piece of the system, how the pieces connect, and t
 ## 1. Architecture at a glance
 
 ```
-Visitor's browser ──> index.html / learn.html (front end)
+Visitor's browser ──> index.html / learn.html (front end, Cloudflare Pages)
+      │
+      ├── live MSTR price / Treasury fallback / closing-mNAV check ──> Cloudflare Worker `wisesatoshi-api`
       │
       ├── reads data/*.json (from the repo / raw.githubusercontent.com)
       │       ▲
       │       ├── GitHub Actions (prices, Treasury rate, mNAV close, reminders, billing housekeeping)
-      │       └── Cloudflare Workers (live IV, options activity + picker chain)
+      │       └── Cloudflare Workers (daily IV, options activity + picker chain; 4 PM closing mNAV)
       │                 └── MarketData.app API
       │
       ├── Supabase Auth (login/signup) + profiles table (Pro access)
@@ -26,8 +28,8 @@ Visitor's browser ──> index.html / learn.html (front end)
 ```
 
 **Rebuild order** (each step depends on the ones before it):
-1. Domain + DNS (Namecheap)
-2. GitHub repo + front-end hosting
+1. Domain (registered at Namecheap) + DNS (Cloudflare)
+2. GitHub repo + front-end hosting (Cloudflare Pages)
 3. Supabase (database, auth, SMTP, Edge Functions)
 4. Stripe (products, prices, webhook → Supabase)
 5. Kit, Mailtrap, ImprovMX
@@ -41,31 +43,24 @@ Visitor's browser ──> index.html / learn.html (front end)
 
 | Item | Service | Notes |
 |---|---|---|
-| Domain `wisesatoshi.com` | Namecheap | DNS is managed at Namecheap |
-| Site records (A / CNAME) | Namecheap | **[FILL IN]** exact records pointing to the front-end host |
-| MX records | Namecheap → ImprovMX | Inbound mail forwarding |
-| Mailtrap domain verification | Namecheap | **[FILL IN]** the SPF / DKIM / verification records Mailtrap asked for |
-| `help@wisesatoshi.com` (and wildcard) | ImprovMX | Forwards to `wisesatoshiapp@gmail.com` |
+| Domain `wisesatoshi.com` | Namecheap (registrar only) | Name servers point to Cloudflare: `carla.ns.cloudflare.com`, `rommy.ns.cloudflare.com` (switched Dec 22, 2026). Turn on Domain Lock at Namecheap. |
+| DNS | Cloudflare (Free plan) | All records below live in Cloudflare → wisesatoshi.com → DNS → Records |
+| Site records | Cloudflare | `wisesatoshi.com` and `www` → CNAME `wisesatoshi-com.pages.dev` (Proxied), created by the Pages custom-domain setup |
+| MX + SPF + DMARC | Cloudflare → ImprovMX | MX `mx1.improvmx.com` (10) / `mx2.improvmx.com` (20); TXT `v=spf1 include:spf.improvmx.com ~all`; `_dmarc` TXT `v=DMARC1; p=none;` |
+| Kit sending domain | Cloudflare | CNAMEs `cka._domainkey`, `cka2._domainkey`, `ckespa` → convertkit.com targets (DNS only) |
+| Mailtrap sending domain | Cloudflare | CNAMEs `mt14`, `mt-link`, `rwmt1._domainkey`, `rwmt2._domainkey` → mailtrap.live targets (DNS only) |
+| `help@wisesatoshi.com` (and wildcard) | ImprovMX | Forwards to the site's Gmail inbox |
 
-**To rebuild:** recreate the records in Namecheap, then re-verify the domain in Mailtrap and ImprovMX.
+All email records must stay **DNS only** (gray cloud). **To rebuild:** recreate the records in Cloudflare (Export/Import is under DNS → Records), then re-verify the domain in Kit, Mailtrap and ImprovMX.
 
 ---
 
 ## 3. Front end and hosting
 
 - **Repo:** `github.com/smcushen/wisesatoshi.com` (public, branch `main`)
-- **Hosting:** **GitHub Pages**, served from the repo's top level, with the custom domain set by the `CNAME` file and HTTPS on. Anything in the repo can therefore be reached as a web address (`wisesatoshi.com/<path>`), so never commit secrets.
-- **Netlify (functions only; the site itself is on GitHub Pages):** `netlify/functions/` holds serverless functions. An ignore command in `netlify.toml` limits Netlify deploys to changes in that folder, and **Auto Publishing is locked**, so after editing any function you must **publish the new deploy manually** in Netlify. Time-sensitive data is read from `raw.githubusercontent.com` rather than any published build.
-
-| Function | What it does |
-|---|---|
-| `lib/mnav-close-core.mjs` | Shared closing-mNAV capture logic (`captureIfNeeded()`): most-recent-trading-day math, holiday/weekend/before-4pm guards, MSTR price from Finnhub, BTC price from CoinGecko, commits `data/mnav-close-snapshot.json` via the GitHub API. Holds its own **NYSE holiday list** (`HOLIDAYS`, covers 2026-2027). |
-| `capture-mnav-close-scheduled.mjs` | Runs the capture on a schedule after the close **[FILL IN schedule]** |
-| `capture-mnav-close-check.mjs` | Runs the same capture when the site calls it after a visit (backup path; also the manual fix, since visiting the site after 4pm ET triggers it) |
-| `historical-mnav.mjs` | Likely produces `data/historical-mnav.json` **[CONFIRM]** |
-| `mstr-price.js`, `treasury-rate.js` | Fallbacks for the MSTR price and Treasury rate |
-
-- **Netlify environment variables:** `GITHUB_TOKEN` (used to commit the snapshot; **[CONFIRM type + expiration]**) and `FINNHUB_API_KEY`. Set in Netlify → Site configuration → Environment variables.
+- **Hosting:** **Cloudflare Pages**, project `wisesatoshi-com` (temporary address `wisesatoshi-com.pages.dev`), connected to this repo through the "Cloudflare Workers and Pages" GitHub app (access limited to this repo). Build settings: framework None, no build command, output = repo root. **Every commit to `main` publishes automatically** (free plan: 500 builds/month; the repo makes ~200 commits/month). Custom domains `wisesatoshi.com` and `www.wisesatoshi.com` are attached under Pages → wisesatoshi-com → Custom domains. Anything in the repo can be reached as a web address (`wisesatoshi.com/<path>`), so never commit secrets.
+- **Server functions:** the Cloudflare Worker **`wisesatoshi-api`** (section 5c). `index.html` calls `https://wisesatoshi-api.shawncushen.workers.dev/<endpoint>`.
+- **Netlify (legacy, being retired Dec 2026–Jan 2027):** the site and functions used to run on Netlify (`netlify/`, `netlify.toml`, `CNAME` are leftovers). `netlify/functions/historical-mnav.mjs` was a one-time tool that produced `data/historical-mnav.json`; keep it in the repo for reference. Once Netlify is deleted, its env vars (`GITHUB_TOKEN`, `FINNHUB_API_KEY`) go with it.
 - **Docs:** `docs/strategy-historical-fundamentals.md` (historical Strategy fundamentals reference)
 - **Pages:**
   - `index.html`: the calculator plus all Pro features (login modal, Saved Positions, picker, share card, zoom toggle)
@@ -78,14 +73,14 @@ Visitor's browser ──> index.html / learn.html (front end)
 | File | Written by | Purpose |
 |---|---|---|
 | `mstr-options-chain.json` | Cloudflare `mstr-options-activity` (daily) | Pro picker: expirations + strikes |
-| `mstr-options-iv.json` | Cloudflare `mstr-option-iv` (every 30 min, market hours) | Live IV per contract |
+| `mstr-options-iv.json` | Cloudflare `mstr-options-activity` (daily, as of last close) | IV per contract for the picker's expirations |
 | `options-activity/YYYY-MM.json` | Cloudflare `mstr-options-activity` | Monthly top-20 LEAPS by volume and by open interest (Morning MODL source) |
-| `strategy-fundamentals.json` | **You, by hand**, each week (see section 4, "Weekly Strategy update") | BTC held, shares, FDSO, convertible debt, preferred, USD Reserve, USD Cash, cost of capital |
-| `btc-holdings-history.json` | `update-btc-holdings-pine.yml` | Every disclosed BTC holdings change since Aug 2020; source for the TradingView holdings indicator |
+| `strategy-fundamentals.json` | Claude scheduled task every Monday (see section 4, "Weekly Strategy update") | BTC held, shares, FDSO, convertible debt, preferred, USD Reserve, USD Cash, cost of capital |
+| `btc-holdings-history.json` | Monday scheduled task (and `update-btc-holdings-pine.yml` as backup) | Every disclosed BTC holdings change since Aug 2020 |
 | `treasury-rate.json` | `capture-treasury-rate.yml` | Risk-free rate (Treasury XML feed) |
-| `mnav-close-snapshot.json` | Netlify `capture-mnav-close-scheduled` / `capture-mnav-close-check` (logic in `lib/mnav-close-core.mjs`) | Prior-close MSTR price + mNAV, used after hours |
+| `mnav-close-snapshot.json` | Cloudflare `wisesatoshi-api` (4 PM ET cron + on-visit check) | Prior-close MSTR price + mNAV, used after hours |
 | `mstr-price.json` | `capture-mstr-live.yml` | Live MSTR price (Finnhub) |
-| `historical-mnav.json` | Likely Netlify `historical-mnav.mjs` **[CONFIRM]** | Historical mNAV series |
+| `historical-mnav.json` | One-time output of `netlify/functions/historical-mnav.mjs` | Historical mNAV series |
 | **[FILL IN]** fallback defaults file | `sync-fallback-defaults.yml` | Fallback values if live fetches fail |
 
 **Access logic, for reference** (in `onLoggedIn()` in `index.html`):
@@ -108,14 +103,10 @@ If the profile row can't be loaded, the code deliberately denies access (fails s
 | `update-btc-holdings-pine.yml` ("Update TradingView Indicators") | When `strategy-fundamentals.json` changes: appends to `btc-holdings-history.json` if holdings moved, and regenerates both TradingView scripts (section 5c) | On push of that file; also manual |
 | `weekly-strategy-check.yml` | Opens the weekly fundamentals reminder issue (labels `maintenance`, `data-update`) and checks that next year's NYSE holiday list exists | `0 4 * * 2` = Tuesday 04:00 UTC (Monday ~midnight ET) |
 
-- **Closing-mNAV capture** runs on **Netlify**, not GitHub Actions (see section 3). The old `capture-mnav-close.yml` workflow was retired.
+- **Closing-mNAV capture** runs on the Cloudflare Worker `wisesatoshi-api` (section 5c), not GitHub Actions.
 - **Race-condition fix:** every workflow that commits runs `git pull --rebase origin main` before `git push`. Keep this in any new workflow.
-- **Weekly Strategy update:** done manually on purpose, for reliability (decided Sept 2026). There is **no issue form**. The routine:
-  1. The reminder issue opens; check strategy.com/shares, the investor briefing, and the latest 8-K.
-  2. Ask Claude for the week's updated JSON and paste it into `data/strategy-fundamentals.json`, with `lastUpdated` set to the **8-K's date** (the TradingView holdings chart uses it as the step date).
-  3. Wait ~1 minute for `update-btc-holdings-pine.yml`, then paste both `tradingview/*.pine` files into TradingView (section 5c).
-  4. Close the reminder issue.
-- **Holiday lists live in two places,** and both need next year's NYSE dates each year: `check-mnav-close-captured.yml` (`HOLIDAYS_<year>`) and `netlify/functions/lib/mnav-close-core.mjs` (`HOLIDAYS`). The weekly reminder checks the first and warns when next year is missing (fixed Sept 2026).
+- **Weekly Strategy update (automated Dec 2026):** a Claude **scheduled task**, "Weekly Strategy fundamentals update", runs every **Monday 12:53 PM ET** in the cloud. It reads every Strategy 8-K since `lastUpdated`, updates `strategy-fundamentals.json` (`lastUpdated` = the 8-K's date) and `btc-holdings-history.json`, commits them (or sends the two files to paste if Claude has no GitHub write access), and sends a phone notification with the changes plus a **data-health check** (✅/⚠️ for options IV, activity, chain, closing mNAV, MSTR price, Treasury rate). Manage it in Claude → scheduled tasks. The GitHub reminder issue from `weekly-strategy-check.yml` can simply be closed.
+- **Holiday lists live in two places,** and both need next year's NYSE dates each year: `check-mnav-close-captured.yml` (`HOLIDAYS_<year>`) and the `HOLIDAYS` list in the `wisesatoshi-api` Worker (backup copy `rebuild/cloudflare/wisesatoshi-api.js`; edit in Cloudflare and redeploy). The weekly reminder checks the first and warns when next year is missing.
 - **Retired (Sept 2026):** the Daily Breakdown X bot (`daily-breakdown.yml`, `update-content-from-issue.yml`, the `daily-content` issue form, `post_daily_breakdown.py`, `parse_issue_to_content.py`, `daily_content.txt`) and its X API secrets were deleted. They remain in git history if ever needed.
 - **Repository secrets:** see section 10.
 
@@ -127,21 +118,15 @@ Account subdomain: `shawncushen.workers.dev`. Free plan, which allows only 5 cro
 
 > ⚠️ Cloudflare cron numbers days differently from standard cron (1 = Sunday). Use day names: `MON-FRI`.
 
-### 5a. `mstr-option-iv`
-- **Does:** reads `data/mstr-options-chain.json`, fetches call IV per expiration from MarketData.app, and writes `data/mstr-options-iv.json`.
-- **Cron:** every 30 min **[CONFIRM exact expression]**. The code itself skips runs outside NYSE hours (timezone-aware). It was slowed from 15 to 30 min to stay under the 10,000-credit daily cap.
-- **Secrets:** `GITHUB_TOKEN`, `MARKETDATA_API_KEY` (type **Secret**, not Variable)
-- **Hard-coded:** owner `smcushen`, repo `wisesatoshi.com`
-- **Code backup:** `rebuild/cloudflare/mstr-option-iv.js` **[copy from the Cloudflare editor]**
-- **Known TODOs:**
-  - Its URL has no key, so anyone visiting it during market hours triggers a run. Add a `RUN_KEY` check.
-  - Credit trim: request only the columns it needs (no bid/ask/mid/last) to cut usage from thousands to about 1 credit per request.
+### 5a. `mstr-option-iv` (retired Nov 2026)
+- Used to fetch live IV every 30 min, which needed the paid MarketData plan. Its cron was removed when MarketData moved to the Free plan; the daily `mstr-options-activity` run now writes `mstr-options-iv.json`. The worker can be deleted in Cloudflare. (`rebuild/cloudflare/mstr-option-iv.js` actually holds an old copy of the activity worker and can be deleted.)
 
 ### 5b. `mstr-options-activity`
 - **Does, daily after the close:**
-  1. Pulls the full MSTR chain (1 credit, no price columns).
+  1. Pulls the full MSTR chain (1 credit; columns `optionSymbol,volume,openInterest,iv,updated`, no price columns).
   2. Updates the monthly LEAPS activity file (`data/options-activity/YYYY-MM.json`) with two top-20 lists: `topVolume` (monthly total volume) and `topOpenInterest` (latest snapshot).
-  3. Rebuilds `data/mstr-options-chain.json`. New expirations join once they're `MIN_DAYS`+ out and stay until they expire. Strikes are those with call open interest above 25, plus already-listed strikes while they still trade. It only commits when something changes.
+  3. Writes `data/mstr-options-iv.json` (IV per strike for the picker's expirations, as of the last close).
+  4. Rebuilds `data/mstr-options-chain.json`. New expirations join once they're `MIN_DAYS`+ out and stay until they expire. Strikes are those with call open interest above 25, plus already-listed strikes while they still trade. It only commits when something changes.
 - **Cron:** `30 21 * * MON-FRI` (5:30 PM EDT / 4:30 PM EST)
 - **Secrets:** `GITHUB_TOKEN`, `MARKETDATA_API_KEY`, `RUN_KEY`
 - **Variables:** `GITHUB_OWNER=smcushen`, `GITHUB_REPO=wisesatoshi.com`, `MIN_DAYS=210`
@@ -152,11 +137,21 @@ Account subdomain: `shawncushen.workers.dev`. Free plan, which allows only 5 cro
 - **Notes:**
   - MarketData's volume and OI data lags about one trading day. The worker dates each run by the data's own timestamp, so nothing is double-counted.
   - Historical chains (for backfills) cost 1 credit per 1,000 symbols.
-- **Code backup:** `rebuild/cloudflare/mstr-options-activity.js` **[copy from the Cloudflare editor]**
+- **Code backup:** `rebuild/cloudflare/mstr-options-activity.js`
+
+### 5c. `wisesatoshi-api` (added Dec 2026; replaces the Netlify functions)
+- **Endpoints:** `/mstr-price` (live MSTR quote from Finnhub, 5-min cache), `/treasury-rate` (10-year fallback from yieldwatch.io, 1-hour cache), `/capture-mnav-close-check` (on-visit closing-mNAV capture; `?force=true` to test).
+- **Cron:** `0,1,15,16 20,21 * * MON-FRI`. Fires in both UTC hours; a guard lets only the 4 PM New York hour through, so no DST edits are needed.
+- **Writes:** `data/mnav-close-snapshot.json` via the GitHub API (commit message "Capture mNAV at market close (via Cloudflare)").
+- **Secrets:** `GITHUB_TOKEN`, `FINNHUB_API_KEY` (type Secret)
+- **Holds its own NYSE `HOLIDAYS` list** (2026–2027) and the mNAV formula.
+- **Test:** open `https://wisesatoshi-api.shawncushen.workers.dev/mstr-price` (should show a price) and `/capture-mnav-close-check` (after the close: `already_captured` or `captured`).
+- **Code backup:** `rebuild/cloudflare/wisesatoshi-api.js`
 
 ---
 
-### 5c. TradingView indicators (not Cloudflare, but related tooling)
+### 5d. TradingView indicators (retired Dec 2026)
+The TradingView plan lapsed and scripts became read-only, so the indicators were removed from the chart; the site itself shows mNAV and holdings. The scripts are still regenerated automatically and kept here in case of re-subscribing.
 Two Pine Script v5 indicators, both **generated** by `update-btc-holdings-pine.yml` via `scripts/update_btc_holdings_pine.py`:
 
 | Indicator | Generated file | Data source |
@@ -164,9 +159,9 @@ Two Pine Script v5 indicators, both **generated** by `update-btc-holdings-pine.y
 | MSTR BTC Holdings (WiseSatoshi) | `tradingview/mstr-btc-holdings.pine` | `data/btc-holdings-history.json` (stairstep, green after buys, red after sales) |
 | MSTR mNAV (WiseSatoshi) | `tradingview/mstr-mnav.pine` | this week's `strategy-fundamentals.json` + live `BTCUSD` / `NASDAQ:MSTR` prices; same formula as the site's `calcNetValuePerShare()` |
 
-> The net-value-per-share formula exists in **four** places that must be kept in sync by hand: `index.html` (`calcNetValuePerShare()`), `netlify/functions/lib/mnav-close-core.mjs`, `scripts/update_btc_holdings_pine.py` (mNAV Pine template), and the published TradingView script.
+> The net-value-per-share formula exists in places that must be kept in sync by hand: `index.html` (`calcNetValuePerShare()`), the `wisesatoshi-api` Worker (`rebuild/cloudflare/wisesatoshi-api.js`), and `scripts/update_btc_holdings_pine.py` (mNAV Pine template). The legacy `netlify/functions/lib/mnav-close-core.mjs` no longer runs.
 
-- **To update TradingView:** open each `.pine` file in GitHub → copy → Pine Editor → select all → paste → **Save** (and **Update** if published). TradingView can't pull outside data or be updated by an API, so this paste is the one manual step.
+- **If re-subscribed, to update TradingView:** open each `.pine` file in GitHub → copy → Pine Editor → select all → paste → **Save** (and **Update** if published). TradingView can't pull outside data or be updated by an API, so this paste is the one manual step.
 - **Never hand-edit the `.pine` files;** edit `btc-holdings-history.json` or `strategy-fundamentals.json` instead.
 - **Known limitation:** the mNAV indicator applies current fundamentals to the whole chart, so older history is approximate. `docs/strategy-historical-fundamentals.md` could later make it historically accurate.
 
@@ -174,10 +169,10 @@ Two Pine Script v5 indicators, both **generated** by `update-btc-holdings-pine.y
 
 ## 6. MarketData.app
 
-- **Plan:** Starter, $12/mo, 15-minute delayed options data
-- **Limit:** 10,000 credits/day, resetting at **9:30 AM ET** (not midnight)
-- **Billing rule:** a request is charged per contract **only** if it includes bid/ask/mid/last columns. Otherwise it costs 1 credit.
-- **Typical daily use:** about 6,700–7,900 credits (IV worker, 7 expirations) plus 1 (activity worker)
+- **Plan:** Free (since Nov 2026): **100 credits/day**, data delayed ~24 hours, credits reset at **9:30 AM ET**
+- **Billing rule:** a request is charged per contract **only** if it includes bid/ask/mid/last columns. Otherwise it costs 1 credit. Historical (backfill) chains cost about 4 credits per day of data.
+- **Typical daily use:** a few credits (the daily `mstr-options-activity` run). Check usage at marketdata.app → Dashboard.
+- **Licensing:** non-Commercial plans are "internal use only". Fine while the site is free and small; review MarketData's terms (or the Commercial plan) before charging money or growing large.
 
 ---
 
@@ -297,15 +292,16 @@ Store the actual values in your password manager under matching names.
 
 | Secret | Used by | Where it's set |
 |---|---|---|
-| `GITHUB_TOKEN` (fine-grained, repo-scoped) | Both Cloudflare workers | Cloudflare → each worker → Settings → Variables and Secrets |
-| `MARKETDATA_API_KEY` | Both Cloudflare workers | Cloudflare |
+| `GITHUB_TOKEN` (fine-grained, repo-scoped) | Cloudflare workers `mstr-options-activity` and `wisesatoshi-api` | Cloudflare → each worker → Settings → Variables and Secrets |
+| `FINNHUB_API_KEY` | `wisesatoshi-api` | Cloudflare |
+| `MARKETDATA_API_KEY` | `mstr-options-activity` | Cloudflare |
 | `RUN_KEY` | `mstr-options-activity` test link | Cloudflare |
 | Stripe secret key (live) | Supabase Edge Functions | Supabase → Edge Functions → Secrets **[CONFIRM names]** |
 | Stripe webhook signing secret | `stripe-webhook` | Supabase **[CONFIRM name]** |
 | Kit API key | `tag-kit-signup` | Supabase Edge Function secrets **[CONFIRM name]** |
 | Mailtrap SMTP credentials | Supabase Auth + email functions | Supabase Auth SMTP settings + function secrets |
 | Supabase URL + anon key | `index.html` (public by design) | In the code |
-| `GITHUB_TOKEN`, `FINNHUB_API_KEY` | Netlify closing-mNAV capture functions | Netlify → Site configuration → Environment variables |
+| `GITHUB_TOKEN`, `FINNHUB_API_KEY` | Legacy Netlify functions (until Netlify is deleted; then create fresh tokens and update Cloudflare) | Netlify → Site configuration → Environment variables |
 
 **GitHub Actions repository secrets** (GitHub → Settings → Secrets and variables → Actions), confirmed Sept 28, 2026:
 
@@ -320,16 +316,17 @@ Store the actual values in your password manager under matching names.
 
 GitHub also provides its own `GITHUB_TOKEN` automatically to every workflow run; there's nothing to store for it.
 
-**Password-manager convention** (Apple Passwords): Website = `WS-<service>` (e.g. `WS-marketdata.app`, `WS-github.com-activity`), User = the exact variable name, Notes = where it's used + where to regenerate. Secrets that can't be viewed again are saved when next regenerated; unrecoverable ones are noted `LOST – regenerate if needed`.
+**Password-manager convention** (Apple Passwords): Website = the service's real domain (Apple Passwords requires one), User = the exact variable name, Notes = start with `WS-<service>`, then where it's used + where to regenerate. Secrets that can't be viewed again are saved when next regenerated; unrecoverable ones are noted `LOST – regenerate if needed`.
 
-**Account logins** (all to be consolidated onto `wisesatoshiapp@gmail.com`): GitHub, Cloudflare, Supabase, Stripe, Kit, Mailtrap, ImprovMX, Namecheap, MarketData.app, Finnhub, Netlify, TradingView. How you sign in to each (Google, GitHub, or password) is listed in a locked Apple Note, "WS Accounts Index".
+**Account logins:** the list of accounts and how to sign in to each is kept privately in your password manager, not in this public repo.
 
 ---
 
 ## 11. Verification checklist (after any rebuild)
 
-- [ ] Site loads over HTTPS at `wisesatoshi.com`; BTC price, MSTR price, and mNAV are live
-- [ ] Live IV shows green "Live IV… as of" during market hours on a curated contract
+- [ ] Site loads over HTTPS at `wisesatoshi.com` from Cloudflare (response header `server: cloudflare`); BTC price, MSTR price, and mNAV are live
+- [ ] IV shows "as of last close" with a recent date on a picker contract
+- [ ] `wisesatoshi-api` endpoints respond (section 5c)
 - [ ] After hours: mNAV is frozen at the close, while Derived Price tracks live BTC
 - [ ] Signup → confirmation email → 7-day trial banner appears
 - [ ] Checkout → webhook sets `active`; "Manage billing" opens the portal
@@ -337,7 +334,7 @@ GitHub also provides its own `GITHUB_TOKEN` automatically to every workflow run;
 - [ ] Contact form email arrives in Gmail
 - [ ] Pro picker lists the current expirations (including the newest LEAPS)
 - [ ] Activity worker dry run shows `creditsConsumed: 1`
-- [ ] Committing `strategy-fundamentals.json` triggers "Update TradingView Indicators" and both `.pine` files regenerate
+- [ ] The Monday scheduled task's message shows all ✅ in "Data health"
 
 **Scheduled live billing tests (2026):**
 - **Oct 5, ~7:34 PM CDT:** renewal charge. Confirm the webhook deliveries in Stripe, and that `current_period_end` moves to about Nov 5.
@@ -383,11 +380,12 @@ where table_schema = 'public' and table_name = 'profiles';
 
 | When | Task |
 |---|---|
-| Weekly (Monday, or Tuesday after a holiday) | Update `strategy-fundamentals.json` (`lastUpdated` = 8-K date), then paste both `tradingview/*.pine` files into TradingView |
+| Weekly (Monday) | Automatic. Read the scheduled task's summary; if it sent files, paste them into GitHub. Act on any ⚠️ |
 | Monthly | Export `profiles` + `saved_contracts` to CSV and store them **outside** GitHub (they contain customer emails) |
 | After any Cloudflare code change | Copy the worker code into `rebuild/cloudflare/` |
 | After any Supabase change | Re-run section 12 and update `schema-snapshot.md` / `functions-sql/` |
 | Occasionally | Re-export `disposable_email_domains` to CSV if you've added domains |
 | ~Aug 2027 | Renew the Cloudflare workers' GitHub token (expires ~Sept 2027) |
-| Each December | Add next year's NYSE holidays to **both** `check-mnav-close-captured.yml` and `netlify/functions/lib/mnav-close-core.mjs`, then **publish the Netlify deploy** (Auto Publishing is locked) |
+| Each December | Add next year's NYSE holidays to **both** `check-mnav-close-captured.yml` and the `wisesatoshi-api` Worker (Cloudflare editor → Deploy; then update `rebuild/cloudflare/wisesatoshi-api.js`) |
+| Each year | Renew the domain at Namecheap (keep auto-renew on) |
 | Yearly | Review this runbook top to bottom |
