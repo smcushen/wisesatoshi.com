@@ -146,6 +146,8 @@ Account subdomain: `shawncushen.workers.dev`. Free plan, which allows only 5 cro
 - **Secrets:** `GITHUB_TOKEN`, `MARKETDATA_API_KEY`, `RUN_KEY`
 - **Variables:** `GITHUB_OWNER=smcushen`, `GITHUB_REPO=wisesatoshi.com`, `MIN_DAYS=210`
 - **Manual test:** `https://mstr-options-activity.shawncushen.workers.dev/?key=<RUN_KEY>` (dry run); add `&write=1` to save.
+- **Backfill mode** (added Sept 2026, used once to fill Sept 1–23, 2026): `?key=<RUN_KEY>&backfill_from=YYYY-MM-DD&backfill_to=YYYY-MM-DD` (add `&write=1` to save). Pulls MarketData's historical end-of-day chains (about 4 credits per day). One calendar month per request; a week at a time is safest. Skips weekends, holidays, and already-recorded days, and never overwrites newer open interest. If you get a GitHub `409` error, wait a minute and rerun the same link.
+- **Monthly files:** each month's data goes in its own `data/options-activity/YYYY-MM.json`, by the date the options were traded. The data lags about one trading day, so each evening's run records the previous trading day. Morning MODL uses the **previous** month's file, which is complete.
 - **GitHub token:** fine-grained, scoped to this repo only, Contents read/write. **Expires ~Sept 2027. Calendar reminder set? [CONFIRM]**
 - **Notes:**
   - MarketData's volume and OI data lags about one trading day. The worker dates each run by the data's own timestamp, so nothing is double-counted.
