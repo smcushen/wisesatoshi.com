@@ -1,11 +1,11 @@
 {
-  "btcHeld": 851305,
-  "sharesOutstandingMillions": 429.59,
-  "fdsoMillions": 433.56,
+  "btcHeld": 855000,
+  "sharesOutstandingMillions": 450.70,
+  "fdsoMillions": 454.67,
   "annualInterestAndPrefDividendsBillions": 1.622,
   "convertibleDebtBillions": 6.714,
-  "preferredStockBillions": 12.525,
-  "usdReserveBillions": 3.73,
-  "usdCashBillions": 1.09,
-  "lastUpdated": "2026-11-23"
+  "preferredStockBillions": 11.303,
+  "usdReserveBillions": 3.66,
+  "usdCashBillions": 1.08,
+  "lastUpdated": "2026-12-21"
 }
